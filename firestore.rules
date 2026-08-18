@@ -1,0 +1,198 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    /*
+    |--------------------------------------------------------------------------
+    | ADMIN CHECK
+    |--------------------------------------------------------------------------
+    |
+    | The Palace New admin account is identified by Firebase Auth custom
+    | claims rather than a hard-coded email address.
+    |
+    */
+
+    function isAdmin() {
+      return request.auth != null &&
+        (
+          request.auth.token.admin == true ||
+          request.auth.token.role == "admin"
+        );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | ROOMS
+    |--------------------------------------------------------------------------
+    */
+
+    match /rooms/{roomId} {
+      allow read: if true;
+
+      allow create, update, delete: if isAdmin();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | FACILITIES
+    |--------------------------------------------------------------------------
+    */
+
+    match /facilities/{facilityId} {
+      allow read: if true;
+
+      allow create, update, delete: if isAdmin();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | BOOKINGS
+    |--------------------------------------------------------------------------
+    */
+
+    match /bookings/{bookingId} {
+
+      /*
+       * Customers can create booking requests.
+       */
+
+      allow create: if
+        request.resource.data.customerName is string &&
+        request.resource.data.phone is string &&
+        request.resource.data.email is string &&
+        request.resource.data.bookingType is string &&
+        request.resource.data.resourceId is string &&
+        request.resource.data.resourceName is string &&
+        request.resource.data.checkIn is string &&
+        request.resource.data.checkOut is string &&
+        request.resource.data.endDateExclusive is string &&
+        request.resource.data.guests is number &&
+        request.resource.data.durationUnits is number &&
+        request.resource.data.totalAmount is number &&
+        request.resource.data.depositAmount is number &&
+        request.resource.data.balanceAmount is number &&
+        request.resource.data.bookingStatus == "pending" &&
+        request.resource.data.paymentStatus == "unpaid";
+
+      /*
+       * Only admins can view, edit or delete bookings.
+       */
+
+      allow read, update, delete: if isAdmin();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | RESOURCE LOCKS
+    |--------------------------------------------------------------------------
+    */
+
+    match /resourceLocks/{resourceId} {
+      allow read: if true;
+
+      allow write: if isAdmin();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | PAYMENTS
+    |--------------------------------------------------------------------------
+    |
+    | Paystack/Firebase Functions use Admin SDK on the backend and therefore
+    | are not restricted by these client-side Firestore rules.
+    |
+    | Admin dashboard access is protected here.
+    |
+    */
+
+    match /payments/{paymentId} {
+      allow read, write: if isAdmin();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | REFUND REQUESTS
+    |--------------------------------------------------------------------------
+    */
+
+    match /refundRequests/{refundId} {
+
+      /*
+       * A customer may create a refund request only when:
+       *
+       * - document ID equals booking ID
+       * - customer email is supplied
+       * - a valid reason is supplied
+       * - requested amount is positive
+       * - requested amount does not exceed amount paid
+       * - status starts as pending
+       * - the booking exists
+       * - the email matches the booking
+       * - the booking is confirmed
+       * - the booking has a payment recorded
+       */
+
+      allow create: if
+        request.resource.id ==
+          request.resource.data.bookingId &&
+
+        request.resource.data.customerEmail is string &&
+
+        request.resource.data.reason is string &&
+
+        request.resource.data.amountPaid is number &&
+
+        request.resource.data.amountRequested is number &&
+
+        request.resource.data.amountRequested > 0 &&
+
+        request.resource.data.amountRequested <=
+          request.resource.data.amountPaid &&
+
+        request.resource.data.status == "pending" &&
+
+        exists(
+          /databases/$(database)/documents/bookings/$(request.resource.data.bookingId)
+        ) &&
+
+        get(
+          /databases/$(database)/documents/bookings/$(request.resource.data.bookingId)
+        ).data.email ==
+          request.resource.data.customerEmail &&
+
+        get(
+          /databases/$(database)/documents/bookings/$(request.resource.data.bookingId)
+        ).data.bookingStatus ==
+          "confirmed" &&
+
+        (
+          get(
+            /databases/$(database)/documents/bookings/$(request.resource.data.bookingId)
+          ).data.paymentStatus ==
+            "deposit-paid" ||
+
+          get(
+            /databases/$(database)/documents/bookings/$(request.resource.data.bookingId)
+          ).data.paymentStatus ==
+            "fully-paid"
+        );
+
+      /*
+       * Only administrators can review or modify refund requests.
+       */
+
+      allow read, update, delete: if isAdmin();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | DEFAULT DENY
+    |--------------------------------------------------------------------------
+    */
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
